@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Ambulance Green Corridor — IIT Madras Road Safety Hackathon 2027</title>
+
+  <!-- Leaflet.js Stylesheet -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <!-- Dashboard Stylesheet -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <img
+          src="{{ url_for('static', filename='images/corridor-logo.svg') }}"
+          alt="Green Corridor Emblem"
+          class="brand-logo"
+        />
+        <div class="brand-text">
+          <span class="brand-title">CRASH-TO-CARE</span>
+          <span class="brand-sub">IITM Hackathon 2027</span>
+        </div>
+        <button class="sidebar-close-btn" id="sidebarCloseBtn" aria-label="Close Navigation">&times;</button>
+      </div>
+
+      <div class="sidebar-section-label">COMMAND MODULES</div>
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+            </svg>
+          </span>
+          <span>Overview</span>
+        </button>
+
+        <button class="nav-item" data-view="tracking">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10z"></path>
+              <circle cx="12" cy="11" r="2.2"></circle>
+            </svg>
+          </span>
+          <span>Ambulance Tracking</span>
+        </button>
+
+        <button class="nav-item" data-view="junctions">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="7" y="2" width="10" height="20" rx="3"></rect>
+              <circle cx="12" cy="7" r="1.8"></circle>
+              <circle cx="12" cy="12" r="1.8"></circle>
+              <circle cx="12" cy="17" r="1.8"></circle>
+            </svg>
+          </span>
+          <span>Junction Management</span>
+        </button>
+
+        <button class="nav-item" data-view="route">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="5" cy="19" r="2.5"></circle>
+              <circle cx="19" cy="5" r="2.5"></circle>
+              <path d="M7 17.5C11 14 10 9 16.5 6.5"></path>
+            </svg>
+          </span>
+          <span>Route Planning</span>
+        </button>
+
+        <button class="nav-item" data-view="alerts">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+          </span>
+          <span>Emergency Alerts</span>
+          <span class="nav-badge" id="alertCountBadge">1</span>
+        </button>
+
+        <button class="nav-item" data-view="system">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9"></circle>
+              <line x1="12" y1="16" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12.01" y2="8"></line>
+            </svg>
+          </span>
+          <span>System Information</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="hw-boundary-box">
+          <div class="hw-boundary-title">PROTOTYPE BOUNDARY</div>
+          <div class="hw-row">
+            <span class="dot dot-green"></span>
+            <span>Local Siren / Camera + ESP32 (Existing)</span>
+          </div>
+          <div class="hw-row">
+            <span class="dot dot-blue"></span>
+            <span>GPS &amp; Multi-Junction (Simulated)</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrapper">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-toggle-btn" id="menuToggleBtn" aria-label="Open Navigation">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+          <img
+            src="{{ url_for('static', filename='images/corridor-logo.svg') }}"
+            alt="Logo"
+            class="topbar-logo"
+          />
+          <div>
+            <h1 class="topbar-title">Smart Ambulance Green Corridor</h1>
+            <p class="topbar-subtitle">
+              IIT Madras Road Safety Hackathon 2027 &bull; Theme: Emergency Care that Saves Crash Victims
+            </p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <span class="pill pill-prototype" title="Proposed GPS and corridor coordination are simulated">
+            <span class="dot dot-yellow"></span>
+            PROTOTYPE / SIMULATION MODE
+          </span>
+
+          <span class="pill pill-status" id="headerSystemStatus">
+            <span class="dot dot-blue"></span>
+            <span id="headerSystemStatusText">STANDBY</span>
+          </span>
+
+          <div class="clock-widget" aria-label="Current Date and Time">
+            <span class="clock-time" id="liveClockTime">--:--:--</span>
+            <span class="clock-date" id="liveClockDate">---</span>
+          </div>
+
+          <button class="btn btn-estop" id="headerEmergencyStopBtn" title="Immediately lock all junctions to All-Red">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            <span id="headerEstopLabel">Emergency Stop</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Prototype Honesty Banner -->
+      <div class="notice-banner" role="note">
+        <span class="notice-tag">DEMONSTRATION NOTICE</span>
+        <span class="notice-text">
+          Existing hardware prototype covers local emergency vehicle camera/siren verification and single-node ESP32 signal control.
+          GPS tracking, route identification, multi-junction green corridor coordination, and metrics shown below are <strong>simulated demonstration data</strong>.
+        </span>
+      </div>
+
+      <!-- Toast Feedback Banner -->
+      <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+      <!-- Dynamic Content Views -->
+      <main class="main-content">
+
+        <!-- ==================== VIEW 1: OVERVIEW ==================== -->
+        <section class="view-section active" id="view-overview">
+          <!-- 4 KPI Statistics Cards -->
+          <div class="stats-grid">
+            <article class="stat-card">
+              <div class="stat-head">
+                <span class="stat-label">Active Ambulances</span>
+                <span class="demo-chip">DEMO DATA</span>
+              </div>
+              <div class="stat-value-row">
+                <span class="stat-value" id="statActiveAmbulances">0</span>
+                <span class="stat-icon icon-blue" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="1" y="6" width="15" height="11" rx="2"></rect>
+                    <path d="M16 9h4l3 3v5h-7V9z"></path>
+                    <circle cx="5.5" cy="18.5" r="2"></circle>
+                    <circle cx="18.5" cy="18.5" r="2"></circle>
+                    <path d="M8.5 9.5v4M6.5 11.5h4"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="stat-foot" id="statAmbulanceSub">Simulated unit standby</div>
+            </article>
+
+            <article class="stat-card">
+              <div class="stat-head">
+                <span class="stat-label">Junctions Monitored</span>
+                <span class="demo-chip">DEMO DATA</span>
+              </div>
+              <div class="stat-value-row">
+                <span class="stat-value" id="statJunctionsMonitored">3</span>
+                <span class="stat-icon icon-green" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="8" y="2" width="8" height="20" rx="2.5"></rect>
+                    <circle cx="12" cy="7" r="1.5"></circle>
+                    <circle cx="12" cy="12" r="1.5"></circle>
+                    <circle cx="12" cy="17" r="1.5"></circle>
+                  </svg>
+                </span>
+              </div>
+              <div class="stat-foot">Sardar Patel Rd Corridor (Conflict-Locked)</div>
+            </article>
+
+            <article class="stat-card">
+              <div class="stat-head">
+                <span class="stat-label">Priority Requests</span>
+                <span class="demo-chip">DEMO DATA</span>
+              </div>
+              <div class="stat-value-row">
+                <span class="stat-value" id="statPriorityRequests">0</span>
+                <span class="stat-icon icon-yellow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                  </svg>
+                </span>
+              </div>
+              <div class="stat-foot" id="statPrioritySub">Sequential corridor preemptions</div>
+            </article>
+
+            <article class="stat-card">
+              <div class="stat-head">
+                <span class="stat-label">Avg. Signal Waiting Time</span>
+                <span class="demo-chip">DEMO DATA</span>
+              </div>
+              <div class="stat-value-row">
+                <span class="stat-value" id="statAvgWaitTime">42.5 s</span>
+                <span class="stat-icon icon-red" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <polyline points="12 7 12 12 15.5 14"></polyline>
+                  </svg>
+                </span>
+              </div>
+              <div class="stat-foot" id="statWaitSub">Baseline without corridor: 42.5 s</div>
+            </article>
+          </div>
+
+          <!-- Map + Right Info Stack -->
+          <div class="overview-grid">
+            <!-- Ambulance Tracking Map Panel -->
+            <section class="panel map-panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Ambulance Tracking Map (Simulated Coordinates)</h2>
+                  <p class="panel-subtitle">
+                    Route: Guindy / Little Mount &rarr; Sardar Patel Rd &rarr; Fortis Malar Hospital (Demo)
+                  </p>
+                </div>
+                <div class="sim-controls-toolbar">
+                  <button class="btn btn-success" id="btnStartSim">
+                    <span>&#9654;</span> Start Simulation
+                  </button>
+                  <button class="btn btn-warning" id="btnStopSim">
+                    <span>&#9632;</span> Stop Simulation
+                  </button>
+                  <button class="btn btn-secondary" id="btnResetSim">
+                    <span>&#8634;</span> Reset Simulation
+                  </button>
+                </div>
+              </div>
+
+              <div class="map-meta-bar">
+                <div class="map-legend">
+                  <span class="legend-item"><i class="swatch swatch-crash"></i>Crash Origin</span>
+                  <span class="legend-item"><i class="swatch swatch-hospital"></i>Hospital</span>
+                  <span class="legend-item"><i class="swatch swatch-green"></i>Corridor Green</span>
+                  <span class="legend-item"><i class="swatch swatch-yellow"></i>Yellow / Clearance</span>
+                  <span class="legend-item"><i class="swatch swatch-red"></i>Corridor Red</span>
+                </div>
+                <div class="map-actions-mini">
+                  <label class="inline-select-label" for="speedSelect">Speed:</label>
+                  <select id="speedSelect" class="compact-select">
+                    <option value="1">1.0x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="2">2.0x</option>
+                  </select>
+                  <button class="btn btn-ghost btn-xs" id="btnToggleMapTheme" title="Switch Map Contrast">
+                    Map: Dark Ops
+                  </button>
+                </div>
+              </div>
+
+              <div id="overviewMap" class="leaflet-map-box dark-tiles" aria-label="Ambulance Route Simulation Map"></div>
+
+              <div class="map-telemetry-strip">
+                <div class="telemetry-item">
+                  <span class="t-label">Unit ID (Demo)</span>
+                  <span class="t-val" id="ovAmbId">TN-01-AMB-108</span>
+                </div>
+                <div class="telemetry-item">
+                  <span class="t-label">Simulated GPS</span>
+                  <span class="t-val mono" id="ovAmbCoords">13.01099, 80.22757</span>
+                </div>
+                <div class="telemetry-item">
+                  <span class="t-label">Speed</span>
+                  <span class="t-val mono" id="ovAmbSpeed">0.0 km/h</span>
+                </div>
+                <div class="telemetry-item">
+                  <span class="t-label">Audio-Visual Mock</span>
+                  <span class="t-val" id="ovAmbVerify">Standby</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Right Column: Route Information + Emergency Alerts -->
+            <div class="overview-side-stack">
+              <!-- Route Information Card -->
+              <section class="panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Route Information</h2>
+                    <p class="panel-subtitle">Demonstration corridor metrics</p>
+                  </div>
+                  <span class="demo-chip">SIMULATED</span>
+                </div>
+
+                <div class="route-info-grid">
+                  <div class="info-row">
+                    <span class="info-key">Starting Location</span>
+                    <span class="info-val" id="routeStartLoc">Little Mount / Sardar Patel Rd</span>
+                  </div>
+                  <div class="info-row">
+                    <span class="info-key">Destination Hospital</span>
+                    <span class="info-val" id="routeEndLoc">Fortis Malar Hospital, Adyar</span>
+                  </div>
+                  <div class="info-split">
+                    <div class="info-mini-box">
+                      <span class="info-key">Total Distance</span>
+                      <span class="info-val-lg mono" id="routeDistance">3.95 km</span>
+                    </div>
+                    <div class="info-mini-box">
+                      <span class="info-key">Est. Journey Time</span>
+                      <span class="info-val-lg mono" id="routeEta">4.4 min</span>
+                    </div>
+                  </div>
+                  <div class="progress-block">
+                    <div class="progress-header">
+                      <span class="info-key">Route Progress</span>
+                      <span class="info-val mono" id="routeProgressText">0.0%</span>
+                    </div>
+                    <div class="progress-track">
+                      <div class="progress-fill" id="routeProgressBar" style="width: 0%"></div>
+                    </div>
+                  </div>
+                  <div class="upcoming-junction-box">
+                    <div>
+                      <span class="info-key">Upcoming Junction</span>
+                      <div class="upcoming-name" id="upcomingJunctionName">Anna Univ Gate (J1)</div>
+                    </div>
+                    <div class="upcoming-metrics">
+                      <span class="mono" id="upcomingJunctionDist">952 m</span>
+                      <span class="badge badge-blue" id="upcomingJunctionStatus">PENDING</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Emergency Alerts Feed Card -->
+              <section class="panel alerts-compact-panel">
+                <div class="panel-header">
+                  <div>
+                    <h2 class="panel-title">Emergency Alerts</h2>
+                    <p class="panel-subtitle">All entries tagged as simulation events</p>
+                  </div>
+                  <button class="btn btn-ghost btn-xs" id="btnViewAllAlerts">View Full Log &rarr;</button>
+                </div>
+                <div class="alert-feed" id="overviewAlertFeed"></div>
+              </section>
+            </div>
+          </div>
+
+          <!-- Junction Monitoring Cards (J1, J2, J3) -->
+          <section class="junction-section">
+            <div class="section-title-row">
+              <div>
+                <h2 class="section-title">Junction Monitoring (Safe Conflict-Free Signal State Machine)</h2>
+                <p class="section-subtitle">
+                  Sequential priority activation (J1 &rarr; J2 &rarr; J3) with yellow warning, all-red clearance intervals, and pedestrian crossing protection
+                </p>
+              </div>
+              <span class="pill pill-safe">
+                <span class="dot dot-green"></span>
+                INTERLOCK ACTIVE: NO SIMULTANEOUS GREENS
+              </span>
+            </div>
+            <div class="junction-cards-grid" id="overviewJunctionGrid"></div>
+          </section>
+        </section>
+
+        <!-- ==================== VIEW 2: AMBULANCE TRACKING ==================== -->
+        <section class="view-section" id="view-tracking">
+          <div class="section-title-row">
+            <div>
+              <h2 class="section-title">Live Ambulance GPS Tracking &amp; Verification</h2>
+              <p class="section-subtitle">Proposed GPS + Existing Audio-Visual Mock Telemetry (Demonstration Data)</p>
+            </div>
+            <div class="sim-controls-toolbar">
+              <button class="btn btn-success" id="btnStartSimTracking">&#9654; Start</button>
+              <button class="btn btn-warning" id="btnStopSimTracking">&#9632; Stop</button>
+              <button class="btn btn-secondary" id="btnResetSimTracking">&#8634; Reset</button>
+            </div>
+          </div>
+
+          <div class="tracking-layout">
+            <section class="panel">
+              <div class="panel-header">
+                <h3 class="panel-title">Corridor Map View (Simulated GPS Path)</h3>
+                <span class="demo-chip">DEMO COORDINATES</span>
+              </div>
+              <div id="trackingMap" class="leaflet-map-box leaflet-map-tall dark-tiles"></div>
+            </section>
+
+            <div class="tracking-side">
+              <section class="panel">
+                <div class="panel-header">
+                  <h3 class="panel-title">Unit Telemetry</h3>
+                  <span class="demo-chip">SIMULATION</span>
+                </div>
+                <div class="telemetry-table">
+                  <div class="info-row"><span>Ambulance ID</span><strong id="trkAmbId" class="mono">TN-01-AMB-108</strong></div>
+                  <div class="info-row"><span>Latitude</span><strong id="trkLat" class="mono">13.010990° N</strong></div>
+                  <div class="info-row"><span>Longitude</span><strong id="trkLon" class="mono">80.227574° E</strong></div>
+                  <div class="info-row"><span>Heading</span><strong id="trkHeading" class="mono">158.0°</strong></div>
+                  <div class="info-row"><span>Simulated Speed</span><strong id="trkSpeed" class="mono">0.0 km/h</strong></div>
+                  <div class="info-row"><span>Distance Covered</span><strong id="trkDist" class="mono">0 m / 3953 m</strong></div>
+                  <div class="info-row"><span>Camera Verification (Mock)</span><strong id="trkCamConf" class="mono">0.0%</strong></div>
+                  <div class="info-row"><span>Siren Acoustic Match (Mock)</span><strong id="trkSirenConf" class="mono">0.0%</strong></div>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-header">
+                  <h3 class="panel-title">Junction Signal Wait Comparison</h3>
+                  <span class="demo-chip">CHART.JS</span>
+                </div>
+                <div class="chart-wrap">
+                  <canvas id="trackingChart"></canvas>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== VIEW 3: JUNCTION MANAGEMENT ==================== -->
+        <section class="view-section" id="view-junctions">
+          <div class="section-title-row">
+            <div>
+              <h2 class="section-title">Junction Management &amp; Signal Safety Interlock</h2>
+              <p class="section-subtitle">Manual demonstration controls with hard server-side conflict prevention and pedestrian protection</p>
+            </div>
+            <button class="btn btn-estop" id="jmEmergencyStopBtn">Emergency Stop (All-Red)</button>
+          </div>
+
+          <!-- Safe State Machine Strip -->
+          <section class="panel state-machine-panel">
+            <div class="panel-header">
+              <h3 class="panel-title">Safe Sequential Signal State Machine</h3>
+              <span class="badge badge-green">CONFLICT INTERLOCK VERIFIED</span>
+            </div>
+            <div class="fsm-flow">
+              <div class="fsm-node">Cross-Street Green<br /><small>(Corridor RED)</small></div>
+              <span class="fsm-arrow">&rarr;</span>
+              <div class="fsm-node fsm-warn">Yellow Warning<br /><small>(1.2 s interval)</small></div>
+              <span class="fsm-arrow">&rarr;</span>
+              <div class="fsm-node fsm-red">All-Red Clearance<br /><small>(1.0 s safety buffer)</small></div>
+              <span class="fsm-arrow">&rarr;</span>
+              <div class="fsm-node fsm-green">Corridor Green<br /><small>(Cross &amp; Ped LOCKED)</small></div>
+              <span class="fsm-arrow">&rarr;</span>
+              <div class="fsm-node fsm-ped">Pedestrian Safe Phase<br /><small>(All Vehicles RED)</small></div>
+            </div>
+          </section>
+
+          <div class="junction-cards-grid" id="managementJunctionGrid"></div>
+
+          <!-- Manual Junction Control Panel -->
+          <section class="panel manual-control-panel">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">Manual Junction Control Panel (Demonstration Mode)</h3>
+                <p class="panel-subtitle">
+                  Commands enforce mandatory yellow + all-red clearance intervals. Conflicting directions cannot be enabled green simultaneously.
+                </p>
+              </div>
+              <span class="demo-chip">SAFETY INTERLOCKED</span>
+            </div>
+
+            <div class="manual-controls-body">
+              <div class="control-group">
+                <label class="control-label" for="manualJunctionSelect">Select Target Junction</label>
+                <select id="manualJunctionSelect" class="form-select">
+                  <option value="J1">Junction 1 — Anna Univ / Gandhi Mandapam</option>
+                  <option value="J2">Junction 2 — IIT Madras / Madhya Kailash</option>
+                  <option value="J3">Junction 3 — Adyar Signal / LB Road</option>
+                </select>
+              </div>
+
+              <div class="manual-btn-grid">
+                <button class="btn btn-success" data-manual-phase="CORRIDOR_GREEN">
+                  Corridor Green (Safe Sequence)
+                </button>
+                <button class="btn btn-primary" data-manual-phase="CROSS_GREEN">
+                  Cross-Street Green (Safe Sequence)
+                </button>
+                <button class="btn btn-info" data-manual-phase="PEDESTRIAN_WALK">
+                  Pedestrian Crossing Phase (All-Veh Red)
+                </button>
+                <button class="btn btn-warning" id="btnManualPriority">
+                  Trigger Priority Preemption (ESP32 Mock)
+                </button>
+                <button class="btn btn-secondary" data-manual-phase="NORMAL">
+                  Return to Normal Cycle
+                </button>
+                <button class="btn btn-danger-outline" id="btnTestConflictGuard">
+                  Test Conflict Guard (Attempt Dual-Green)
+                </button>
+              </div>
+
+              <div class="interlock-result-box" id="interlockResultBox" aria-live="polite">
+                Safety Interlock Ready: All phase requests execute sequential clearance; illegal dual-green commands are rejected with HTTP 409.
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <!-- ==================== VIEW 4: ROUTE PLANNING ==================== -->
+        <section class="view-section" id="view-route">
+          <div class="section-title-row">
+            <div>
+              <h2 class="section-title">Route Planning &amp; Corridor Analytics</h2>
+              <p class="section-subtitle">Route-based junction identification &amp; Golden Hour time-savings projection (Demonstration)</p>
+            </div>
+          </div>
+
+          <div class="route-planning-grid">
+            <section class="panel">
+              <div class="panel-header">
+                <h3 class="panel-title">Demonstration Scenario Controls</h3>
+                <span class="demo-chip">CONFIGURATOR</span>
+              </div>
+              <div class="scenario-options">
+                <label class="control-label" for="scenarioProfileSelect">Traffic Condition Profile</label>
+                <select id="scenarioProfileSelect" class="form-select">
+                  <option value="standard">Standard Urban Corridor (Baseline Wait 42.5 s)</option>
+                  <option value="peak">Peak Hour Congestion (Baseline Wait 68.0 s)</option>
+                  <option value="express">Rapid Showcase Mode (1.8x Demo Speed)</option>
+                </select>
+                <div class="scenario-metrics-summary" id="scenarioSummaryBox">
+                  <div class="info-row"><span>Corridor Origin</span><strong>Little Mount / Sardar Patel Rd</strong></div>
+                  <div class="info-row"><span>Hospital Destination</span><strong>Fortis Malar Hospital, Adyar</strong></div>
+                  <div class="info-row"><span>Total Corridor Distance</span><strong class="mono" id="rpDistance">3.95 km</strong></div>
+                  <div class="info-row"><span>Preemption Geofence Radius</span><strong class="mono">520 m before junction</strong></div>
+                  <div class="info-row"><span>Projected Corridor Transit</span><strong class="mono text-green" id="rpCorridorTime">4.4 min (vs 12.4 min baseline)</strong></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <h3 class="panel-title">Travel &amp; Signal Delay Comparison</h3>
+                <span class="demo-chip">SIMULATED ESTIMATE</span>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="routeComparisonChart"></canvas>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h3 class="panel-title">Corridor Waypoints &amp; Sequential Geofence Schedule</h3>
+              <span class="demo-chip">DEMONSTRATION ROUTE</span>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Order</th>
+                    <th>Corridor Node</th>
+                    <th>Coordinates (Demo)</th>
+                    <th>Distance from Origin</th>
+                    <th>Trigger Role</th>
+                    <th>Live Status</th>
+                  </tr>
+                </thead>
+                <tbody id="routeWaypointsBody"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <!-- ==================== VIEW 5: EMERGENCY ALERTS ==================== -->
+        <section class="view-section" id="view-alerts">
+          <div class="section-title-row">
+            <div>
+              <h2 class="section-title">Emergency Alerts &amp; Simulation Event Log</h2>
+              <p class="section-subtitle">All simulation triggers, signal transitions, and API stub receipts clearly labeled</p>
+            </div>
+            <div class="sim-controls-toolbar">
+              <button class="btn btn-secondary" id="btnExportAlerts">Export JSON Log</button>
+              <button class="btn btn-danger-outline" id="btnClearAlerts">Clear Log</button>
+            </div>
+          </div>
+
+          <section class="panel">
+            <div class="filter-bar" id="alertFilterBar">
+              <button class="filter-chip active" data-filter="ALL">All Events</button>
+              <button class="filter-chip" data-filter="DETECTION">Detection</button>
+              <button class="filter-chip" data-filter="SIGNAL_PRIORITY">Signal Priority</button>
+              <button class="filter-chip" data-filter="GPS_TRACKING">GPS Tracking</button>
+              <button class="filter-chip" data-filter="SAFETY">Safety / Interlock</button>
+              <button class="filter-chip" data-filter="CORRIDOR">Corridor</button>
+            </div>
+            <div class="alert-feed alert-feed-full" id="fullAlertFeed"></div>
+          </section>
+        </section>
+
+        <!-- ==================== VIEW 6: SYSTEM INFORMATION ==================== -->
+        <section class="view-section" id="view-system">
+          <div class="section-title-row">
+            <div>
+              <h2 class="section-title">System Architecture &amp; Hardware Integration Readiness</h2>
+              <p class="section-subtitle">Smart Ambulance Priority and Crash-to-Care Green Corridor System — IIT Madras Road Safety Hackathon 2027</p>
+            </div>
+          </div>
+
+          <!-- Existing Prototype vs Proposed Development Matrix -->
+          <div class="boundary-grid">
+            <section class="panel boundary-card boundary-existing">
+              <div class="panel-header">
+                <h3 class="panel-title">Existing Prototype (Hardware Implemented)</h3>
+                <span class="badge badge-green">EXISTING SYSTEM</span>
+              </div>
+              <p class="panel-subtitle">
+                Proven single-junction Siren-Based Automatic Traffic Signal foundation:
+              </p>
+              <ul class="feature-list">
+                <li><strong>Visual Emergency Vehicle Detection:</strong> Camera-based ambulance recognition via Python AI processing.</li>
+                <li><strong>Siren Detection:</strong> Microphone acoustic pattern recognition for emergency siren frequencies.</li>
+                <li><strong>Audio-Visual Verification:</strong> Dual-sensor fusion reduces false signal triggers from non-emergency noise.</li>
+                <li><strong>ESP32 Traffic Signal Control:</strong> Local microcontroller switching R/Y/G relay outputs with safe clearance.</li>
+              </ul>
+            </section>
+
+            <section class="panel boundary-card boundary-proposed">
+              <div class="panel-header">
+                <h3 class="panel-title">Proposed Development (Simulated Here)</h3>
+                <span class="badge badge-blue">PROPOSED EXTENSION</span>
+              </div>
+              <p class="panel-subtitle">
+                Planned multi-junction Crash-to-Care extensions demonstrated through software simulation:
+              </p>
+              <ul class="feature-list">
+                <li><strong>GPS-Based Ambulance Tracking:</strong> Continuous lat/lon telemetry stream from ambulance unit.</li>
+                <li><strong>Route-Based Junction Identification:</strong> Geofence matching to determine upcoming corridor signals.</li>
+                <li><strong>Multi-Junction Coordination:</strong> Sequential green-wave handoff across J1, J2, and J3.</li>
+                <li><strong>Emergency Response Dashboard:</strong> Real-time command UI for traffic &amp; hospital readiness.</li>
+                <li><strong>Crash Location Reporting &amp; Alerts:</strong> Origin pin dispatch and automated clearance notifications.</li>
+              </ul>
+            </section>
+          </div>
+
+          <!-- Architecture Schematic -->
+          <section class="panel">
+            <div class="panel-header">
+              <h3 class="panel-title">Two-Tier System Architecture (Existing Edge &harr; Proposed Corridor Cloud)</h3>
+              <span class="demo-chip">ARCHITECTURE DIAGRAM</span>
+            </div>
+            <div class="diagram-container">
+              <img
+                src="{{ url_for('static', filename='images/architecture-diagram.svg') }}"
+                alt="Existing Prototype vs Proposed Green Corridor Architecture"
+                class="arch-img"
+              />
+            </div>
+          </section>
+
+          <!-- Future Hardware Integration API Sandbox -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">Future Hardware REST API Endpoints &amp; Isolation Sandbox</h3>
+                <p class="panel-subtitle">
+                  Hardware integration payloads are stored in an isolated stub buffer separate from simulated corridor state.
+                </p>
+              </div>
+              <span class="badge badge-yellow">NO PHYSICAL HARDWARE CONNECTED</span>
+            </div>
+
+            <div class="api-grid">
+              <div class="api-endpoints-list">
+                <div class="api-item">
+                  <span class="method post">POST</span>
+                  <code>/api/ambulance/location</code>
+                  <span class="api-desc">Receive onboard GPS module coordinates &amp; match nearest junction</span>
+                </div>
+                <div class="api-item">
+                  <span class="method post">POST</span>
+                  <code>/api/detection/event</code>
+                  <span class="api-desc">Receive Python AI camera + microphone verification events</span>
+                </div>
+                <div class="api-item">
+                  <span class="method get">GET/POST</span>
+                  <code>/api/junctions/&lt;id&gt;/status</code>
+                  <span class="api-desc">Read or safely update ESP32 junction phase (conflict-protected)</span>
+                </div>
+                <div class="api-item">
+                  <span class="method post">POST</span>
+                  <code>/api/junctions/&lt;id&gt;/priority</code>
+                  <span class="api-desc">Send Wi-Fi/HTTP priority activation or release command</span>
+                </div>
+
+                <div class="api-test-actions">
+                  <button class="btn btn-primary btn-sm" id="btnTestGpsApi">Send Sample GPS Payload</button>
+                  <button class="btn btn-info btn-sm" id="btnTestDetectApi">Send Sample Detection Event</button>
+                  <button class="btn btn-warning btn-sm" id="btnTestPriorityApi">Send Sample Priority API</button>
+                </div>
+              </div>
+
+              <div class="api-response-panel">
+                <div class="api-resp-header">Isolated Hardware Stub Buffer &amp; Last API Response</div>
+                <pre class="code-preview" id="apiSandboxOutput">{
+  "hardware_connected": false,
+  "status": "Ready — Click any sample payload button to test Flask REST endpoints."
+}</pre>
+              </div>
+            </div>
+          </section>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Leaflet.js & Chart.js Libraries -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <!-- Dashboard Application Logic -->
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Smart Ambulance Green Corridor Emblem">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0f1b33" stroke="#2a436e" stroke-width="2"/>
+  <path d="M12 46 L24 34 L38 34 L50 20" fill="none" stroke="#10b981" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="12" cy="46" r="4" fill="#ef4444" stroke="#0f1b33" stroke-width="1.5"/>
+  <circle cx="31" cy="34" r="4" fill="#10b981" stroke="#0f1b33" stroke-width="1.5"/>
+  <circle cx="50" cy="20" r="4.5" fill="#3b82f6" stroke="#0f1b33" stroke-width="1.5"/>
+  <rect x="25" y="10" width="14" height="14" rx="3" fill="#172542" stroke="#38bdf8" stroke-width="1.5"/>
+  <path d="M32 13 V21 M28 17 H36" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
