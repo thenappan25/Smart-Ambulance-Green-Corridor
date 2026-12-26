@@ -15,8 +15,13 @@ IMPORTANT HARDWARE BOUNDARY NOTICE:
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
 import math
+import os
+import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -24,6 +29,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from flask import Flask, jsonify, render_template, request
+
+try:
+    import fcntl  # type: ignore[import-not-found]
+except ImportError:
+    fcntl = None
 
 logging.basicConfig(
     level=logging.INFO,
@@ -296,6 +306,50 @@ def local_time_label() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
+def _gunicorn_shared_state_path() -> Optional[str]:
+    """
+    Return a shared state file path when running inside Gunicorn workers (or when
+    GREEN_CORRIDOR_STATE_FILE is explicitly configured) on POSIX systems.
+    """
+    explicit = os.environ.get("GREEN_CORRIDOR_STATE_FILE")
+    if explicit:
+        return explicit
+    if fcntl is None:
+        return None
+
+    argv0 = (sys.argv[0] if sys.argv else "").lower()
+    server_sw = os.environ.get("SERVER_SOFTWARE", "").lower()
+    ppid = os.getppid()
+    is_gunicorn_worker = False
+
+    cmdline_path = f"/proc/{ppid}/cmdline"
+    if os.path.exists(cmdline_path):
+        try:
+            with open(cmdline_path, "rb") as fh:
+                parent_cmd = fh.read().decode("utf-8", errors="ignore").lower()
+            is_gunicorn_worker = "gunicorn" in parent_cmd
+        except OSError:
+            is_gunicorn_worker = False
+    else:
+        is_gunicorn_worker = "gunicorn" in argv0 or "gunicorn" in server_sw
+
+    if not is_gunicorn_worker:
+        return None
+
+    start_tag = "0"
+    stat_path = f"/proc/{ppid}/stat"
+    if os.path.exists(stat_path):
+        try:
+            with open(stat_path, "r", encoding="utf-8") as fh:
+                parts = fh.read().rsplit(")", 1)[-1].split()
+                if len(parts) >= 20:
+                    start_tag = parts[19]
+        except OSError:
+            pass
+
+    return os.path.join(tempfile.gettempdir(), f"green_corridor_state_{ppid}_{start_tag}.json")
+
+
 class JunctionController:
     """
     Safe sequential traffic signal state machine for a single junction.
@@ -564,6 +618,44 @@ class JunctionController:
             "data_source": "SIMULATION",
         }
 
+    def export_state(self) -> Dict[str, Any]:
+        return {
+            "phase_code": self.phase_code,
+            "phase_duration_s": self.phase_duration_s,
+            "phase_elapsed_s": self.phase_elapsed_s,
+            "transition_queue": [list(item) for item in self.transition_queue],
+            "mode": self.mode,
+            "priority_status": self.priority_status,
+            "arrival_status": self.arrival_status,
+            "distance_to_ambulance_m": self.distance_to_ambulance_m,
+            "eta_to_junction_s": self.eta_to_junction_s,
+            "last_updated": self.last_updated,
+            "last_transition_reason": self.last_transition_reason,
+            "interlock_verified_count": self.interlock_verified_count,
+        }
+
+    def import_state(self, data: Dict[str, Any]) -> None:
+        phase_code = str(data.get("phase_code", self.initial_phase))
+        if phase_code not in PHASE_OUTPUTS:
+            return
+        self.phase_code = phase_code
+        self.phase_duration_s = float(data.get("phase_duration_s", self.phase_duration_s))
+        self.phase_elapsed_s = float(data.get("phase_elapsed_s", self.phase_elapsed_s))
+        raw_queue = data.get("transition_queue", [])
+        self.transition_queue = [
+            (str(item[0]), float(item[1]), str(item[2]))
+            for item in raw_queue
+            if isinstance(item, (list, tuple)) and len(item) == 3 and str(item[0]) in PHASE_OUTPUTS
+        ]
+        self.mode = str(data.get("mode", self.mode))
+        self.priority_status = str(data.get("priority_status", self.priority_status))
+        self.arrival_status = str(data.get("arrival_status", self.arrival_status))
+        self.distance_to_ambulance_m = data.get("distance_to_ambulance_m")
+        self.eta_to_junction_s = data.get("eta_to_junction_s")
+        self.last_updated = str(data.get("last_updated", self.last_updated))
+        self.last_transition_reason = str(data.get("last_transition_reason", self.last_transition_reason))
+        self.interlock_verified_count = int(data.get("interlock_verified_count", self.interlock_verified_count))
+
 
 class CorridorSimulationEngine:
     """
@@ -620,7 +712,9 @@ class CorridorSimulationEngine:
             "priority_api_requests": [],
         }
 
-        # Background engine loop
+        # Background engine loop & wall-clock / multi-worker sync tracking
+        self._last_step_monotonic: float = time.monotonic()
+        self._thread_pid: int = os.getpid()
         self._stop_thread = threading.Event()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
@@ -679,12 +773,163 @@ class CorridorSimulationEngine:
         lat_last, lon_last = DEMO_ROUTE_POINTS[-1]
         return lat_last, lon_last, 0.0
 
+    def _ensure_worker_thread_unlocked(self) -> None:
+        """
+        Ensure the background ticker thread is alive in the current process.
+        Handles Gunicorn pre-fork (--preload) workers where threads created
+        before fork() do not survive in child worker processes.
+        """
+        current_pid = os.getpid()
+        if current_pid != self._thread_pid or not self._thread.is_alive():
+            self._thread_pid = current_pid
+            self._stop_thread = threading.Event()
+            self._thread = threading.Thread(target=self._run_loop, daemon=True)
+            self._thread.start()
+
+    def _advance_to_now_unlocked(self, min_dt: float = 0.0) -> bool:
+        """
+        Advance simulation state deterministically to the current monotonic wall clock.
+        Guarantees simulation progress even if background threads are throttled or
+        unavailable across WSGI worker processes.
+        """
+        now = time.monotonic()
+        dt = now - self._last_step_monotonic
+        if dt < 0.0:
+            self._last_step_monotonic = now
+            return False
+        if dt < min_dt:
+            return False
+
+        if self.sim_status != "RUNNING" and not any(
+            j.transition_queue or j.mode != "NORMAL" for j in self.junctions.values()
+        ):
+            cycle_duration = sum(dur for _, dur in NORMAL_CYCLE_SEQUENCE)
+            if dt > cycle_duration:
+                dt = dt % cycle_duration
+        elif dt > 120.0:
+            dt = 120.0
+
+        step_size = 0.25
+        remaining = dt
+        did_step = False
+        while remaining >= 0.05:
+            chunk = min(step_size, remaining)
+            self._step_unlocked(chunk)
+            remaining -= chunk
+            did_step = True
+
+        self._last_step_monotonic = now - remaining
+        return did_step
+
+    def _export_state_unlocked(self) -> Dict[str, Any]:
+        return {
+            "traffic_profile_id": self.traffic_profile_id,
+            "speed_multiplier": self.speed_multiplier,
+            "sim_status": self.sim_status,
+            "emergency_stop_engaged": self.emergency_stop_engaged,
+            "ambulance_distance_m": self.ambulance_distance_m,
+            "ambulance_lat": self.ambulance_lat,
+            "ambulance_lon": self.ambulance_lon,
+            "ambulance_heading_deg": self.ambulance_heading_deg,
+            "ambulance_speed_kmh": self.ambulance_speed_kmh,
+            "detection_verified": self.detection_verified,
+            "siren_confidence": self.siren_confidence,
+            "camera_confidence": self.camera_confidence,
+            "priority_requests_count": self.priority_requests_count,
+            "sim_elapsed_s": self.sim_elapsed_s,
+            "gps_log_milestone": self.gps_log_milestone,
+            "last_step_monotonic": self._last_step_monotonic,
+            "alerts": list(self.alerts),
+            "hardware_data": self.hardware_data,
+            "junctions": {jid: self.junctions[jid].export_state() for jid in ("J1", "J2", "J3")},
+        }
+
+    def _import_state_unlocked(self, data: Dict[str, Any]) -> None:
+        profile_id = str(data.get("traffic_profile_id", self.traffic_profile_id))
+        if profile_id in TRAFFIC_PROFILES:
+            self.traffic_profile_id = profile_id
+        self.speed_multiplier = float(data.get("speed_multiplier", self.speed_multiplier))
+        self.sim_status = str(data.get("sim_status", self.sim_status))
+        self.emergency_stop_engaged = bool(data.get("emergency_stop_engaged", self.emergency_stop_engaged))
+        self.ambulance_distance_m = float(data.get("ambulance_distance_m", self.ambulance_distance_m))
+        self.ambulance_lat = float(data.get("ambulance_lat", self.ambulance_lat))
+        self.ambulance_lon = float(data.get("ambulance_lon", self.ambulance_lon))
+        self.ambulance_heading_deg = float(data.get("ambulance_heading_deg", self.ambulance_heading_deg))
+        self.ambulance_speed_kmh = float(data.get("ambulance_speed_kmh", self.ambulance_speed_kmh))
+        self.detection_verified = bool(data.get("detection_verified", self.detection_verified))
+        self.siren_confidence = float(data.get("siren_confidence", self.siren_confidence))
+        self.camera_confidence = float(data.get("camera_confidence", self.camera_confidence))
+        self.priority_requests_count = int(data.get("priority_requests_count", self.priority_requests_count))
+        self.sim_elapsed_s = float(data.get("sim_elapsed_s", self.sim_elapsed_s))
+        self.gps_log_milestone = int(data.get("gps_log_milestone", self.gps_log_milestone))
+        self._last_step_monotonic = float(data.get("last_step_monotonic", self._last_step_monotonic))
+        if isinstance(data.get("alerts"), list):
+            self.alerts = list(data["alerts"])
+        if isinstance(data.get("hardware_data"), dict):
+            self.hardware_data = data["hardware_data"]
+        junctions_data = data.get("junctions")
+        if isinstance(junctions_data, dict):
+            for jid in ("J1", "J2", "J3"):
+                if isinstance(junctions_data.get(jid), dict):
+                    self.junctions[jid].import_state(junctions_data[jid])
+
+    @contextlib.contextmanager
+    def _synchronized_state(
+        self,
+        mutate: bool = True,
+        min_step_dt: float = 0.0,
+        ensure_thread: bool = True,
+    ):
+        with self._lock:
+            if ensure_thread:
+                self._ensure_worker_thread_unlocked()
+
+            state_path = _gunicorn_shared_state_path()
+            if state_path is None or fcntl is None:
+                self._advance_to_now_unlocked(min_dt=min_step_dt)
+                yield
+                return
+
+            lock_path = f"{state_path}.lock"
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                state_exists = os.path.exists(state_path)
+                if state_exists:
+                    try:
+                        with open(state_path, "r", encoding="utf-8") as fh:
+                            raw = fh.read().strip()
+                        if raw:
+                            loaded = json.loads(raw)
+                            if isinstance(loaded, dict):
+                                self._import_state_unlocked(loaded)
+                    except (OSError, ValueError):
+                        pass
+
+                did_step = self._advance_to_now_unlocked(min_dt=min_step_dt)
+                yield
+
+                if mutate or did_step or not state_exists:
+                    tmp_path = f"{state_path}.tmp.{os.getpid()}"
+                    payload = json.dumps(self._export_state_unlocked())
+                    with open(tmp_path, "w", encoding="utf-8") as fh:
+                        fh.write(payload)
+                    os.replace(tmp_path, state_path)
+            finally:
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lock_fd)
+
     def _run_loop(self) -> None:
         tick_interval = 0.25
         while not self._stop_thread.is_set():
             time.sleep(tick_interval)
-            with self._lock:
-                self._step_unlocked(tick_interval)
+            try:
+                with self._synchronized_state(mutate=False, min_step_dt=0.20, ensure_thread=False):
+                    pass
+            except Exception:
+                logger.exception("Simulation background tick failed")
 
     def _step_unlocked(self, dt_s: float) -> None:
         # Advance signal state machines at all junctions continuously.
@@ -830,7 +1075,7 @@ class CorridorSimulationEngine:
     # Public Control Methods
     # ------------------------------------------------------------------
     def start_simulation(self, speed_multiplier: Optional[float] = None) -> Dict[str, Any]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             if speed_multiplier is not None:
                 self.speed_multiplier = max(0.5, min(3.0, float(speed_multiplier)))
             if self.emergency_stop_engaged:
@@ -843,6 +1088,7 @@ class CorridorSimulationEngine:
 
             was_fresh = self.ambulance_distance_m == 0.0 and not self.detection_verified
             self.sim_status = "RUNNING"
+            self._last_step_monotonic = time.monotonic()
             self.detection_verified = True
             self.siren_confidence = 96.4
             self.camera_confidence = 94.8
@@ -878,7 +1124,7 @@ class CorridorSimulationEngine:
             return {"ok": True, "state": self._snapshot_unlocked()}
 
     def stop_simulation(self) -> Dict[str, Any]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             if not self.emergency_stop_engaged:
                 self.sim_status = "STOPPED"
             self.ambulance_speed_kmh = 0.0
@@ -901,7 +1147,7 @@ class CorridorSimulationEngine:
             return {"ok": True, "state": self._snapshot_unlocked()}
 
     def reset_simulation(self) -> Dict[str, Any]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             self._reset_unlocked(keep_alerts=False)
             return {"ok": True, "state": self._snapshot_unlocked()}
 
@@ -923,13 +1169,14 @@ class CorridorSimulationEngine:
         self.priority_requests_count = 0
         self.sim_elapsed_s = 0.0
         self.gps_log_milestone = 0
+        self._last_step_monotonic = time.monotonic()
         for jid in ("J1", "J2", "J3"):
             self.junctions[jid].reset_default()
         if not keep_alerts:
             self._seed_initial_alerts()
 
     def set_emergency_stop(self, engage: bool) -> Dict[str, Any]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             if engage:
                 self.emergency_stop_engaged = True
                 self.sim_status = "EMERGENCY_STOP"
@@ -961,7 +1208,7 @@ class CorridorSimulationEngine:
     def update_scenario(
         self, profile_id: Optional[str] = None, speed_multiplier: Optional[float] = None
     ) -> Dict[str, Any]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             if profile_id is not None:
                 if profile_id not in TRAFFIC_PROFILES:
                     return {"ok": False, "error": f"Unknown profile '{profile_id}'"}
@@ -980,7 +1227,7 @@ class CorridorSimulationEngine:
             return {"ok": True, "state": self._snapshot_unlocked()}
 
     def manual_junction_control(self, junction_id: str, payload: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             if junction_id not in self.junctions:
                 return {"ok": False, "error": f"Unknown junction '{junction_id}'"}, 404
 
@@ -1064,7 +1311,7 @@ class CorridorSimulationEngine:
             return {"ok": True, "junction": junction.to_dict(), "state": self._snapshot_unlocked()}, 200
 
     def handle_priority_request(self, junction_id: str, payload: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             if junction_id not in self.junctions:
                 return {"ok": False, "error": f"Unknown junction '{junction_id}'"}, 404
             if self.emergency_stop_engaged:
@@ -1132,7 +1379,7 @@ class CorridorSimulationEngine:
         unit_id = str(payload.get("unit_id", "EXTERNAL-GPS-UNIT"))
         speed_kmh = float(payload.get("speed_kmh", 0.0))
 
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             nearest_id = min(
                 self.junctions.keys(),
                 key=lambda jid: haversine_m(lat, lon, self.junctions[jid].lat, self.junctions[jid].lon),
@@ -1172,7 +1419,7 @@ class CorridorSimulationEngine:
         siren_conf = float(payload.get("siren_confidence", 0.0))
         verified = visual_detected and siren_detected
 
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             event_record = {
                 "id": str(uuid.uuid4())[:8],
                 "timestamp": local_time_label(),
@@ -1199,12 +1446,12 @@ class CorridorSimulationEngine:
             return {"ok": True, "event": event_record}, 200
 
     def clear_alerts(self) -> Dict[str, Any]:
-        with self._lock:
+        with self._synchronized_state(mutate=True):
             self._seed_initial_alerts()
             return {"ok": True, "alerts": list(self.alerts)}
 
     def get_snapshot(self) -> Dict[str, Any]:
-        with self._lock:
+        with self._synchronized_state(mutate=False):
             return self._snapshot_unlocked()
 
     def _snapshot_unlocked(self) -> Dict[str, Any]:

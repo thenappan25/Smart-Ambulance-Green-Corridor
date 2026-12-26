@@ -18,6 +18,7 @@
     alertFilter: "ALL",
     darkTiles: true,
     pollTimer: null,
+    pollEpoch: 0,
     maps: {
       overview: null,
       tracking: null,
@@ -57,6 +58,7 @@
     const cfg = {
       method: options.method || "GET",
       headers: { "Content-Type": "application/json" },
+      cache: "no-store",
     };
     if (options.body !== undefined) {
       cfg.body = JSON.stringify(options.body);
@@ -109,6 +111,7 @@
       this.junctionMarkers = {};
       this.lastJunctionKey = {};
       this.lastAmbRunning = null;
+      this.needsFit = false;
     }
 
     initIfNeeded(snapshot) {
@@ -187,7 +190,11 @@
       this.ambulanceMarker.bindPopup("Simulated Ambulance Unit TN-01-AMB-108");
 
       if (polyline.length > 1) {
-        this.map.fitBounds(this.baseLine.getBounds(), { padding: [36, 36] });
+        if (container.clientWidth > 0 && container.clientHeight > 0) {
+          this.map.fitBounds(this.baseLine.getBounds(), { padding: [36, 36] });
+        } else {
+          this.needsFit = true;
+        }
       }
 
       this.initialized = true;
@@ -285,7 +292,16 @@
 
     invalidate() {
       if (this.map) {
-        window.setTimeout(() => this.map.invalidateSize(), 60);
+        window.setTimeout(() => {
+          this.map.invalidateSize();
+          if (this.needsFit && this.baseLine) {
+            const container = document.getElementById(this.elementId);
+            if (container && container.clientWidth > 0 && container.clientHeight > 0) {
+              this.map.fitBounds(this.baseLine.getBounds(), { padding: [36, 36] });
+              this.needsFit = false;
+            }
+          }
+        }, 60);
       }
     }
   }
@@ -798,48 +814,82 @@
     // Start / Stop / Reset simulation buttons
     async function doStart() {
       const speedVal = Number(document.getElementById("speedSelect")?.value || 1);
-      const res = await apiRequest("/api/simulation/start", {
-        method: "POST",
-        body: { speed_multiplier: speedVal },
-      });
-      if (!res.ok) {
-        showToast(res.data.error || "Unable to start simulation", "error");
-        return;
+      state.pollEpoch += 1;
+      try {
+        const res = await apiRequest("/api/simulation/start", {
+          method: "POST",
+          body: { speed_multiplier: speedVal },
+        });
+        if (!res.ok || !res.data?.state) {
+          showToast(res.data?.error || `Unable to start simulation (HTTP ${res.status})`, "error");
+          return;
+        }
+        renderSnapshot(res.data.state);
+        reschedulePolling(250);
+        showToast("Green Corridor simulation started (demonstration mode).", "success");
+      } catch (err) {
+        console.error("Start simulation failed:", err);
+        showToast("Network error while starting simulation.", "error");
       }
-      renderSnapshot(res.data.state);
-      showToast("Green Corridor simulation started (demonstration mode).", "success");
     }
 
     async function doStop() {
-      const res = await apiRequest("/api/simulation/stop", { method: "POST" });
-      if (res.ok) {
+      state.pollEpoch += 1;
+      try {
+        const res = await apiRequest("/api/simulation/stop", { method: "POST" });
+        if (!res.ok || !res.data?.state) {
+          showToast(res.data?.error || `Unable to stop simulation (HTTP ${res.status})`, "error");
+          return;
+        }
         renderSnapshot(res.data.state);
+        reschedulePolling(850);
         showToast("Simulation stopped; junctions returned to safe default state.", "warning");
+      } catch (err) {
+        console.error("Stop simulation failed:", err);
+        showToast("Network error while stopping simulation.", "error");
       }
     }
 
     async function doReset() {
-      const res = await apiRequest("/api/simulation/reset", { method: "POST" });
-      if (res.ok) {
+      state.pollEpoch += 1;
+      try {
+        const res = await apiRequest("/api/simulation/reset", { method: "POST" });
+        if (!res.ok || !res.data?.state) {
+          showToast(res.data?.error || `Unable to reset simulation (HTTP ${res.status})`, "error");
+          return;
+        }
         renderSnapshot(res.data.state);
+        reschedulePolling(850);
         showToast("Simulation reset to crash origin.", "info");
+      } catch (err) {
+        console.error("Reset simulation failed:", err);
+        showToast("Network error while resetting simulation.", "error");
       }
     }
 
     async function doEmergencyStopToggle() {
       const engaged = Boolean(state.snapshot?.simulation?.emergency_stop_engaged);
-      const res = await apiRequest("/api/simulation/emergency-stop", {
-        method: "POST",
-        body: { release: engaged },
-      });
-      if (res.ok) {
+      state.pollEpoch += 1;
+      try {
+        const res = await apiRequest("/api/simulation/emergency-stop", {
+          method: "POST",
+          body: { release: engaged },
+        });
+        if (!res.ok || !res.data?.state) {
+          showToast(res.data?.error || `Emergency Stop failed (HTTP ${res.status})`, "error");
+          return;
+        }
         renderSnapshot(res.data.state);
+        reschedulePolling(engaged ? 300 : 850);
         showToast(
           engaged
             ? "Emergency Stop released — junctions returning safely to normal cycle."
             : "EMERGENCY STOP ENGAGED — All junctions held RED.",
           engaged ? "info" : "error"
         );
+      } catch (err) {
+        console.error("Emergency stop toggle failed:", err);
+        showToast("Network error while toggling Emergency Stop.", "error");
       }
     }
 
@@ -1045,9 +1095,21 @@
   // -------------------------------------------------------------------------
   // Polling Loop
   // -------------------------------------------------------------------------
+  function reschedulePolling(delayMs) {
+    if (state.pollTimer !== null) {
+      window.clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+    state.pollTimer = window.setTimeout(schedulePoll, delayMs);
+  }
+
   async function fetchAndRenderState() {
+    const epoch = state.pollEpoch;
     try {
       const res = await apiRequest("/api/state");
+      if (epoch !== state.pollEpoch) {
+        return;
+      }
       if (res.ok && res.data) {
         renderSnapshot(res.data);
       }
@@ -1058,7 +1120,11 @@
   }
 
   async function schedulePoll() {
+    state.pollTimer = null;
     await fetchAndRenderState();
+    if (state.pollTimer !== null) {
+      return;
+    }
     const isActive =
       state.snapshot?.simulation?.status === "RUNNING" ||
       state.snapshot?.junctions?.some((j) => j.transition_pending);
